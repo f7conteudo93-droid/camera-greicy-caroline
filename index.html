@@ -67,17 +67,14 @@
             flex-direction: column;
         }
 
-        /* Área de preview (imagem capturada) — contain garante imagem inteira */
-       #preview-img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;   /* ← era "contain", agora é "cover" */
-    background-color: #000;
-    display: none;
-}
-        
+        #preview-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            background-color: #000;
+            display: none;
+        }
 
-        /* Estado inicial: instruções + botão de captura */
         #start-screen {
             width: 100%;
             height: 100%;
@@ -245,6 +242,10 @@
 
         let capturedImageBlob = null;
 
+        // Tamanho máximo do lado maior da imagem final (px).
+        // 1440 é um bom equilíbrio entre qualidade e memória.
+        const MAX_DIMENSION = 1440;
+
         const watermarkImage = new Image();
         watermarkImage.src = 'marca-dagua.png';
         watermarkImage.onerror = function () {
@@ -262,12 +263,10 @@
             loading.style.display = 'flex';
 
             try {
-                // createImageBitmap respeita a orientação EXIF quando imageOrientation: 'from-image'
                 let bitmap;
                 try {
                     bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
                 } catch (e) {
-                    // Fallback: carrega via Image (pode não corrigir EXIF em navegadores antigos)
                     bitmap = await loadImageFromFile(file);
                 }
                 processImage(bitmap);
@@ -280,7 +279,6 @@
             fileInput.value = '';
         });
 
-        // Fallback: carrega a imagem via FileReader + Image
         function loadImageFromFile(file) {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
@@ -295,18 +293,32 @@
             });
         }
 
-        // Desenha a imagem inteira (sem cortes) e aplica marca d'água
+        // Calcula as dimensões finais respeitando o limite MAX_DIMENSION
+        function getTargetSize(w, h) {
+            if (w <= MAX_DIMENSION && h <= MAX_DIMENSION) {
+                return { w, h };
+            }
+            const scale = MAX_DIMENSION / Math.max(w, h);
+            return {
+                w: Math.round(w * scale),
+                h: Math.round(h * scale)
+            };
+        }
+
+        // Desenha a imagem redimensionada + marca d'água
         function processImage(source) {
-            const w = source.width || source.naturalWidth;
-            const h = source.height || source.naturalHeight;
+            const srcW = source.width || source.naturalWidth;
+            const srcH = source.height || source.naturalHeight;
+
+            const { w, h } = getTargetSize(srcW, srcH);
 
             canvas.width  = w;
             canvas.height = h;
 
-            // Desenha a imagem inteira, respeitando a orientação já corrigida
-            ctx.drawImage(source, 0, 0, w, h);
+            // Redimensiona ao desenhar (o navegador faz o downscale)
+            ctx.drawImage(source, 0, 0, srcW, srcH, 0, 0, w, h);
 
-            // Marca d'água proporcional
+            // Marca d'água proporcional ao novo tamanho
             if (watermarkImage.complete && watermarkImage.naturalWidth > 0) {
                 const logoWidth  = w * 0.25;
                 const logoHeight = (watermarkImage.naturalHeight / watermarkImage.naturalWidth) * logoWidth;
@@ -324,7 +336,12 @@
                 startScreen.style.display = 'none';
                 previewControls.style.display = 'flex';
                 loading.style.display = 'none';
-            }, 'image/jpeg', 0.95);
+
+                // Libera o bitmap da memória (quando suportado)
+                if (source.close) {
+                    try { source.close(); } catch (e) { /* ignora */ }
+                }
+            }, 'image/jpeg', 0.9);
         }
 
         retakeBtn.addEventListener('click', () => {
